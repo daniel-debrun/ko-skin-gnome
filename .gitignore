@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+extension/engine.path
+extension/stylesheet.css
+test/gnome-shots/
+test/shell-run/

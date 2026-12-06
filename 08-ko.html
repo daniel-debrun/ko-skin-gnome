@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>候 — Kō</title>
+<style>
+  :root{--paper:#f2eee5;--ink:#22211f;--soft:rgba(34,33,31,.55);
+    --mincho:"Noto Serif CJK JP","IPAexMincho","Hiragino Mincho ProN","Yu Mincho",serif;
+    --sans:"Helvetica Neue",Helvetica,Inter,Arial,sans-serif}
+  html,body{margin:0;height:100%;background:var(--paper);color:var(--ink);overflow:hidden}
+  .page{position:absolute;inset:6vmin;display:grid;grid-template-columns:auto 1fr;grid-template-rows:1fr auto;gap:0 5vmin}
+  #field{grid-row:1;height:100%;aspect-ratio:1/1;max-width:58vw;display:block}
+  .col{grid-row:1;display:grid;grid-template-rows:auto 1fr auto;min-width:0}
+  .label{font:500 11px/1.6 var(--sans);letter-spacing:.14em;text-transform:uppercase}
+  .meta{display:flex;justify-content:space-between;border-top:2px solid var(--ink);padding-top:8px;gap:12px}
+  .meta span:last-child{text-align:right}
+  .name{display:flex;flex-direction:row-reverse;justify-content:flex-start;align-items:flex-start;gap:2.2vmin;padding:4vmin 0 2vmin;overflow:hidden}
+  #kanji{writing-mode:vertical-rl;font:400 clamp(40px,9vmin,120px)/1 var(--mincho);letter-spacing:.12em;margin:0}
+  #kana{writing-mode:vertical-rl;font:300 clamp(13px,2vmin,22px)/1 var(--mincho);letter-spacing:.3em;color:var(--soft);margin-top:.4em}
+  #sekki{writing-mode:vertical-rl;font:300 clamp(12px,1.6vmin,17px)/1 var(--mincho);letter-spacing:.4em;color:var(--soft);margin-top:.4em;margin-right:auto}
+  #en{font:300 clamp(18px,2.6vmin,30px)/1.25 var(--sans);letter-spacing:-.01em;margin:0 0 18px;max-width:22ch}
+  .rows{border-top:1px solid var(--ink)}
+  .rows div{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid rgba(34,33,31,.18);padding:7px 0 6px;font:400 12px/1.4 var(--sans);font-variant-numeric:tabular-nums}
+  .rows div span:first-child{letter-spacing:.14em;text-transform:uppercase;font-size:11px;font-weight:500}
+  .rows div span:last-child{text-align:right}
+  #colourname{font-family:var(--mincho)}
+  #strip{grid-column:1/3;grid-row:2;display:grid;grid-template-columns:repeat(72,1fr);gap:2px;height:14px;margin-top:3.5vmin}
+  #strip i{display:block;height:100%;opacity:.9}
+  #strip i.now{height:calc(100% + 8px);margin-top:-8px;outline:1px solid var(--ink);outline-offset:1px;opacity:1}
+  #hint{position:absolute;right:6vmin;bottom:1.6vmin;font:300 10px/1 var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--soft);transition:opacity 3s}
+  /* e-ink mode: 800 x 480, 1-bit */
+  body.eink{background:#8a8780}
+  body.eink .page,body.eink #hint{display:none}
+  #eink{display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);image-rendering:pixelated;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+  body.eink #eink{display:block}
+  /* ?field: the field alone, filling the window (the desktop wallpaper) */
+  body.fieldonly .page{inset:0;display:block}
+  body.fieldonly #field{width:100vw;height:100vh;aspect-ratio:auto;max-width:none}
+  body.fieldonly .col,body.fieldonly #strip,body.fieldonly #hint{display:none}
+</style>
+</head>
+<body>
+<div class="page">
+  <canvas id="field"></canvas>
+  <div class="col">
+    <div class="meta label"><span id="num">—</span><span id="range">—</span></div>
+    <div class="name"><h1 id="kanji">—</h1><div id="kana"></div><div id="sekki"></div></div>
+    <div>
+      <p id="en">—</p>
+      <div class="rows">
+        <div><span>Colour</span><span id="colourname">—</span></div>
+        <div><span>Sun · Moon</span><span id="sky">—</span></div>
+        <div><span id="place">Toronto</span><span id="weather">—</span></div>
+      </div>
+    </div>
+  </div>
+  <div id="strip"></div>
+</div>
+<canvas id="eink" width="800" height="480"></canvas>
+<div id="hint">← → walk the 72 &nbsp;·&nbsp; t now &nbsp;·&nbsp; e e-ink &nbsp;·&nbsp; s save png (e-ink)</div>
+<script>
+// 候 Kō. The old Japanese calendar splits the year into 72 microseasons of about five days,
+// each named for something small that happens in nature. This page shows only the current one,
+// its colour, the real sun and moon over your sky, and today's weather.
+// Kō names and readings: the 1874 略本暦 (public domain), cross-checked against two references.
+// English glosses are our own. Colours are traditional Japanese colour names; hex values approximate.
+// Kō k begins when the sun's apparent ecliptic longitude reaches 315° + 5k (k = 0 is 立春 初候).
+// Everything is computed locally except the weather (Open-Meteo, no key).
+// URL options: ?lat=43.65&lon=-79.38&place=Toronto  ?at=2026-04-01T12:00  ?eink
+//   ?field (the field alone, full window)  ?wall (as a desktop wallpaper: no hints)  ?mono (text in pure black on white)  ?wx=temp,code,windKmh,windDeg (weather given, not fetched)
+
+const KO = [
+  ['東風解凍','はるかぜこおりをとく','East wind melts the ice','瓶覗','kamenozoki','#A5DEE4'],
+  ['黄鶯睍睆','うぐいすなく','Bush warblers sing in the hills','鶯','uguisu','#6C6A2D'],
+  ['魚上氷','うおこおりをいずる','Fish rise through broken ice','水浅葱','mizuasagi','#66BAB7'],
+  ['土脉潤起','つちのしょううるおいおこる','Rain moistens the soil','生壁','namakabe','#7D6C46'],
+  ['霞始靆','かすみはじめてたなびく','Mist begins to linger','白鼠','shironezumi','#BDC0BA'],
+  ['草木萌動','そうもくめばえいずる','Grass and trees bud','鶸萌黄','hiwamoegi','#90B44B'],
+  ['蟄虫啓戸','すごもりむしとをひらく','Sleeping insects open their doors','黄土','ōdo','#B68E55'],
+  ['桃始笑','ももはじめてさく','Peach trees begin to bloom','桃','momo','#F596AA'],
+  ['菜虫化蝶','なむしちょうとなる','Caterpillars become butterflies','菜の花','nanohana','#F7D94C'],
+  ['雀始巣','すずめはじめてすくう','Sparrows begin to nest','雀茶','suzumecha','#8F5A3C'],
+  ['桜始開','さくらはじめてひらく','Cherry blossoms begin to open','桜','sakura','#FEDFE1'],
+  ['雷乃発声','かみなりすなわちこえをはっす','Distant thunder speaks','鈍','nibi','#656765'],
+  ['玄鳥至','つばめきたる','Swallows return','紺','kon','#0F2540'],
+  ['鴻雁北','こうがんきたへかえる','Wild geese fly north','空','sora','#58B2DC'],
+  ['虹始見','にじはじめてあらわる','First rainbows after rain','勿忘草','wasurenagusa','#7DB9DE'],
+  ['葭始生','あしはじめてしょうず','Reeds begin to sprout','萌黄','moegi','#7BA23F'],
+  ['霜止出苗','しもやんでなえいづる','Frost ends, rice seedlings grow','苗','nae','#86C166'],
+  ['牡丹華','ぼたんはなさく','Peonies bloom','牡丹','botan','#C1328E'],
+  ['蛙始鳴','かわずはじめてなく','Frogs begin to sing','柳染','yanagizome','#91AD70'],
+  ['蚯蚓出','みみずいづる','Worms come up from the earth','胡桃','kurumi','#947A6D'],
+  ['竹笋生','たけのこしょうず','Bamboo shoots come up','若竹','wakatake','#5DAC81'],
+  ['蚕起食桑','かいこおきてくわをはむ','Silkworms feast on mulberry','桑染','kuwazome','#64363C'],
+  ['紅花栄','べにばなさかう','Safflowers flourish','紅','kurenai','#CB1B45'],
+  ['麦秋至','むぎのときいたる','Wheat ripens','刈安','kariyasu','#E9CD4C'],
+  ['螳螂生','かまきりしょうず','Praying mantises hatch','鶸','hiwa','#BEC23F'],
+  ['腐草為蛍','くされたるくさほたるとなる','Rotting grass becomes fireflies','鉄紺','tetsukon','#261E47'],
+  ['梅子黄','うめのみきばむ','Plums turn yellow','梅染','umezome','#E9A368'],
+  ['乃東枯','なつかれくさかるる','Self-heal withers','利休茶','rikyūcha','#897D55'],
+  ['菖蒲華','あやめはなさく','Irises bloom','菖蒲','ayame','#6F3381'],
+  ['半夏生','はんげしょうず','Crow-dipper sprouts','青磁','seiji','#69B0AC'],
+  ['温風至','あつかぜいたる','Warm winds blow','洗朱','araishu','#FB966E'],
+  ['蓮始開','はすはじめてひらく','Lotuses begin to open','退紅','taikō','#F8C3CD'],
+  ['鷹乃学習','たかすなわちわざをなす','Young hawks learn to fly','鳶','tobi','#724832'],
+  ['桐始結花','きりはじめてはなをむすぶ','Paulownia sets next year’s buds','楝','ōchi','#9B90C2'],
+  ['土潤溽暑','つちうるおうてむしあつし','Damp earth, heavy heat','青鈍','aonibi','#535953'],
+  ['大雨時行','たいうときどきにふる','Great rains, now and then','藍鼠','ainezumi','#566C73'],
+  ['涼風至','すづかぜいたる','Cool winds begin','白群','byakugun','#78C2C4'],
+  ['寒蝉鳴','ひぐらしなく','Evening cicadas sing','曙','akebono','#F19483'],
+  ['蒙霧升降','ふかききりまとう','Thick fog wraps the land','銀鼠','ginnezumi','#91989F'],
+  ['綿柎開','わたのはなしべひらく','Cotton bolls open','鳥の子','torinoko','#DAC9A6'],
+  ['天地始粛','てんちはじめてさむし','The heat at last subsides','水','mizu','#81C7D4'],
+  ['禾乃登','こくものすなわちみのる','Rice ripens','黄朽葉','kikuchiba','#D9AB42'],
+  ['草露白','くさのつゆしろし','Dew shines white on the grass','裏柳','urayanagi','#B5CAA0'],
+  ['鶺鴒鳴','せきれいなく','Wagtails sing','利休鼠','rikyūnezumi','#707C74'],
+  ['玄鳥去','つばめさる','Swallows leave','褐','kachi','#08192D'],
+  ['雷乃収声','かみなりすなわちこえをおさむ','Thunder falls silent','藤鼠','fujinezumi','#6E75A4'],
+  ['蟄虫坏戸','むしかくれてとをふさぐ','Insects seal their burrows','檳榔子染','binrōjizome','#3A3226'],
+  ['水始涸','みずはじめてかる','The fields are drained','白茶','shiracha','#BC9F77'],
+  ['鴻雁来','こうがんきたる','Wild geese return','縹','hanada','#006284'],
+  ['菊花開','きくのはなひらく','Chrysanthemums bloom','鬱金','ukon','#EFBB24'],
+  ['蟋蟀在戸','きりぎりすとにあり','Crickets chirp at the door','媚茶','kobicha','#876633'],
+  ['霜始降','しもはじめてふる','First frost','白練','shironeri','#FCFAF2'],
+  ['霎時施','こさめときどきふる','Light rain, now and then','錆浅葱','sabiasagi','#6699A1'],
+  ['楓蔦黄','もみじつたきばむ','Maples and ivy turn','紅樺','benikaba','#B54434'],
+  ['山茶始開','つばきはじめてひらく','Camellias begin to bloom','韓紅花','karakurenai','#D0104C'],
+  ['地始凍','ちはじめてこおる','The land begins to freeze','錆鉄御納戸','sabitetsu-onando','#405B55'],
+  ['金盞香','きんせんかさく','Daffodils bloom','浅黄','usuki','#FAD689'],
+  ['虹蔵不見','にじかくれてみえず','Rainbows hide','灰','hai','#828282'],
+  ['朔風払葉','きたかぜこのはをはらう','North wind strips the leaves','赤朽葉','akakuchiba','#C78550'],
+  ['橘始黄','たちばなはじめてきばむ','Tachibana citrus turns yellow','山吹','yamabuki','#FFB11B'],
+  ['閉塞成冬','そらさむくふゆとなる','Cold skies, winter sets in','紺桔梗','konkikyō','#211E55'],
+  ['熊蟄穴','くまあなにこもる','Bears go to their dens','黒鳶','kurotobi','#554236'],
+  ['鱖魚群','さけのうおむらがる','Salmon crowd upstream','珊瑚朱','sangoshu','#F17C67'],
+  ['乃東生','なつかれくさしょうず','Self-heal sprouts','千歳緑','chitosemidori','#36563C'],
+  ['麋角解','おおしかのつのおつる','Deer shed their antlers','砥粉','tonoko','#D7B98E'],
+  ['雪下出麦','ゆきわたりてむぎいづる','Wheat sprouts under snow','白緑','byakuroku','#A8D8B9'],
+  ['芹乃栄','せりすなわちさかう','Water parsley flourishes','常磐','tokiwa','#1B813E'],
+  ['水泉動','しみずあたたかをふくむ','Frozen springs begin to stir','浅葱','asagi','#33A6B8'],
+  ['雉始雊','きじはじめてなく','Pheasants begin to call','青碧','seiheki','#268785'],
+  ['款冬華','ふきのはなさく','Butterbur buds','柳茶','yanagicha','#939650'],
+  ['水沢腹堅','さわみずこおりつめる','Ice thickens on the streams','深川鼠','fukagawa-nezumi','#77969A'],
+  ['鶏始乳','にわとりはじめてとやにつく','Hens begin to lay','玉子','tamago','#F9BF45'],
+];
+const SEKKI = ['立春','雨水','啓蟄','春分','清明','穀雨','立夏','小満','芒種','夏至','小暑','大暑','立秋','処暑','白露','秋分','寒露','霜降','立冬','小雪','大雪','冬至','小寒','大寒'];
+const PART = ['初候','次候','末候'];
+
+// ---- place and time -------------------------------------------------------
+const Q = new URLSearchParams(location.search);
+const LAT = +(Q.get('lat') ?? 43.6532), LON = +(Q.get('lon') ?? -79.3832), PLACE = Q.get('place') ?? 'Toronto';
+let offsetMs = Q.get('at') ? Date.parse(Q.get('at')) - Date.now() : 0;   // preview another moment
+const now = () => new Date(Date.now() + offsetMs);
+
+// ---- astronomy (Meeus, low precision: ~0.01° sun, ~0.3° moon) ------------
+const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+const norm = a => ((a % 360) + 360) % 360;
+const jd = d => d.getTime() / 86400000 + 2440587.5;
+function sunLon(d) {                                   // apparent ecliptic longitude, degrees
+  const T = (jd(d) - 2451545) / 36525;
+  const L0 = 280.46646 + 36000.76983 * T + 0.0003032 * T * T;
+  const M = (357.52911 + 35999.05029 * T - 0.0001537 * T * T) * D2R;
+  const C = (1.914602 - 0.004817 * T - 0.000014 * T * T) * Math.sin(M) + (0.019993 - 0.000101 * T) * Math.sin(2 * M) + 0.000289 * Math.sin(3 * M);
+  const om = (125.04 - 1934.136 * T) * D2R;
+  return norm(L0 + C - 0.00569 - 0.00478 * Math.sin(om));
+}
+function obliquity(d) { const T = (jd(d) - 2451545) / 36525; return 23.439291 - 0.0130042 * T + 0.00256 * Math.cos((125.04 - 1934.136 * T) * D2R); }
+function moonEcl(d) {                                  // ecliptic longitude and latitude, degrees
+  const T = (jd(d) - 2451545) / 36525;
+  const Lp = 218.3164477 + 481267.88123421 * T, D = (297.8501921 + 445267.1114034 * T) * D2R;
+  const M = (357.5291092 + 35999.0502909 * T) * D2R, Mp = (134.9633964 + 477198.8675055 * T) * D2R, F = (93.2720950 + 483202.0175233 * T) * D2R;
+  const lon = Lp + 6.289 * Math.sin(Mp) + 1.274 * Math.sin(2 * D - Mp) + 0.658 * Math.sin(2 * D) + 0.214 * Math.sin(2 * Mp) - 0.186 * Math.sin(M) - 0.114 * Math.sin(2 * F);
+  const lat = 5.128 * Math.sin(F) + 0.281 * Math.sin(Mp + F) + 0.278 * Math.sin(Mp - F) + 0.173 * Math.sin(2 * D - F);
+  // phase angle (Meeus 48.4) → illuminated fraction
+  const i = 180 - D * R2D - 6.289 * Math.sin(Mp) + 2.100 * Math.sin(M) - 1.274 * Math.sin(2 * D - Mp) - 0.658 * Math.sin(2 * D) - 0.214 * Math.sin(2 * Mp) - 0.110 * Math.sin(D);
+  return { lon: norm(lon), lat, frac: (1 + Math.cos(i * D2R)) / 2 };
+}
+function altAz(d, lonDeg, latDeg = 0, parallax = 0) {  // ecliptic → horizon at LAT/LON; parallax in degrees (moon ≈ 0.95)
+  const e = obliquity(d) * D2R, l = lonDeg * D2R, b = latDeg * D2R;
+  const ra = Math.atan2(Math.sin(l) * Math.cos(e) - Math.tan(b) * Math.sin(e), Math.cos(l));
+  const dec = Math.asin(Math.sin(b) * Math.cos(e) + Math.cos(b) * Math.sin(e) * Math.sin(l));
+  const gmst = norm(280.46061837 + 360.98564736629 * (jd(d) - 2451545));
+  const H = (gmst + LON) * D2R - ra, phi = LAT * D2R;
+  const alt = Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(H));
+  const az = Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(phi) - Math.tan(dec) * Math.cos(phi));
+  return { alt: alt * R2D - parallax * Math.cos(alt), az: norm(az * R2D + 180) };
+}
+const koIndex = d => Math.floor(norm(sunLon(d) - 315) / 5);
+function crossing(target, near) {                      // moment the sun reaches longitude `target`
+  let t = near.getTime();
+  for (let k = 0; k < 8; k++) { let diff = norm(target - sunLon(new Date(t)) + 180) - 180; t += diff / 0.98565 * 86400000; }
+  return new Date(t);
+}
+function koSpan(d) {
+  const k = koIndex(d), lon = 315 + 5 * k, back = norm(sunLon(d) - lon);
+  const start = crossing(lon, new Date(d.getTime() - back / 0.98565 * 86400000));
+  const end = crossing(lon + 5, new Date(start.getTime() + 5.1 * 86400000));
+  return { k, start, end };
+}
+
+// ---- colour helpers -------------------------------------------------------
+const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+const rgb = c => `rgb(${c[0]},${c[1]},${c[2]})`;
+const lum = c => (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
+
+// ---- the field: colour, ground, sun and moon where they really are --------
+const fcv = document.getElementById('field'), fx = fcv.getContext('2d');
+let grain = null;
+function makeGrain(w, h) {
+  const g = document.createElement('canvas'); g.width = w; g.height = h;
+  const gx = g.getContext('2d'), img = gx.createImageData(w, h);
+  for (let i = 0; i < img.data.length; i += 4) { const v = Math.random() * 255; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 14; }
+  gx.putImageData(img, 0, 0); return g;
+}
+function moonPath(ctx, cx, cy, r, frac, waxing) {      // lit part, northern-hemisphere orientation
+  const rx = r * (1 - 2 * frac), s = waxing ? 1 : -1;
+  ctx.beginPath();
+  for (let a = -90; a <= 90; a += 3) ctx.lineTo(cx + s * r * Math.cos(a * D2R), cy + r * Math.sin(a * D2R));
+  for (let a = 90; a >= -90; a -= 3) ctx.lineTo(cx + s * rx * Math.cos(a * D2R), cy + r * Math.sin(a * D2R));
+  ctx.closePath();
+}
+function sky(d) {
+  const sl = sunLon(d), m = moonEcl(d);
+  return { sun: altAz(d, sl), moon: altAz(d, m.lon, m.lat, 0.951), frac: m.frac, waxing: norm(m.lon - sl) < 180 };
+}
+const xOf = (az, w) => (norm(az - 180) / 360 + 0.5) % 1 * w;   // south at the centre, north at the edges
+function drawField(ctx, w, h, base, s, { eink = false, pass = 'all' } = {}) {
+  const horizon = h * 0.64, top = h * 0.08;
+  const night = Math.max(0, Math.min(1, -s.sun.alt / 12));
+  const skyC = mix(base, [17, 18, 22], night * 0.5), ground = mix(skyC, [17, 18, 22], 0.16);
+  if (pass !== 'marks') { ctx.fillStyle = rgb(skyC); ctx.fillRect(0, 0, w, horizon); ctx.fillStyle = rgb(ground); ctx.fillRect(0, horizon, w, h - horizon); }
+  if (pass === 'fill') return;
+  const light = lum(skyC) > 0.62;
+  const line = eink ? (light ? '#000' : '#fff') : light ? 'rgba(34,33,31,.5)' : 'rgba(250,248,240,.55)';
+  ctx.strokeStyle = line; ctx.lineWidth = eink ? 2 : 1;
+  ctx.beginPath(); ctx.moveTo(0, Math.round(horizon) + .5); ctx.lineTo(w, Math.round(horizon) + .5); ctx.stroke();
+  const yOf = alt => horizon - (alt / 90) * (horizon - top);
+  const disc = eink ? '#fff' : light ? '#fbfaf5' : '#f6f2e6', edge = eink ? '#000' : light ? 'rgba(34,33,31,.45)' : 'rgba(250,248,240,.35)';
+  if (s.sun.alt > -0.8) {
+    const r = Math.min(w, h) * 0.032; ctx.fillStyle = disc; ctx.beginPath(); ctx.arc(xOf(s.sun.az, w), yOf(s.sun.alt), r, 0, 7); ctx.fill();
+    if (light || eink) { ctx.strokeStyle = edge; ctx.lineWidth = eink ? 2 : 1; ctx.stroke(); }
+  }
+  if (s.moon.alt > -0.5) {
+    const r = Math.min(w, h) * 0.024, cx = xOf(s.moon.az, w), cy = yOf(s.moon.alt);
+    ctx.strokeStyle = edge; ctx.lineWidth = eink ? 2 : 1; ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.stroke();
+    ctx.fillStyle = disc; moonPath(ctx, cx, cy, r, s.frac, s.waxing); ctx.fill();
+  }
+}
+
+// ---- weather (Open-Meteo, no key) ----------------------------------------
+const WMO = { 0: 'clear', 1: 'mostly clear', 2: 'partly cloudy', 3: 'overcast', 45: 'fog', 48: 'freezing fog', 51: 'light drizzle', 53: 'drizzle', 55: 'heavy drizzle', 56: 'freezing drizzle', 57: 'freezing drizzle', 61: 'light rain', 63: 'rain', 65: 'heavy rain', 66: 'freezing rain', 67: 'freezing rain', 71: 'light snow', 73: 'snow', 75: 'heavy snow', 77: 'snow grains', 80: 'showers', 81: 'showers', 82: 'heavy showers', 85: 'snow showers', 86: 'snow showers', 95: 'thunderstorm', 96: 'thunder and hail', 99: 'thunder and hail' };
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+let weather = null;
+const fmtWeather = c => `${Math.round(c.temperature_2m)}° · ${WMO[c.weather_code] ?? '—'} · wind ${Math.round(c.wind_speed_10m)} km/h ${COMPASS[Math.round(c.wind_direction_10m / 45) % 8]}`;
+async function loadWeather() {
+  try {
+    const u = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current=temperature_2m,wind_speed_10m,wind_direction_10m,weather_code`;
+    weather = fmtWeather((await (await fetch(u)).json()).current);
+  } catch (e) { weather = 'weather offline'; }
+  render();
+}
+
+// ---- render ---------------------------------------------------------------
+const fmtDay = d => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+function fmtRange(span) {                               // by custom a kō runs from its first day to the day before the next begins
+  const a = span.start, b = new Date(span.end); b.setDate(b.getDate() - 1);
+  return a.getMonth() === b.getMonth() ? `${a.getDate()} – ${fmtDay(b)}` : `${fmtDay(a)} – ${fmtDay(b)}`;
+}
+const moonWord = (f, w) => f < 0.03 ? 'new moon' : f > 0.97 ? 'full moon' : `${w ? 'waxing' : 'waning'} ${f < 0.5 ? 'crescent' : f < 0.53 && f > 0.47 ? 'half' : 'gibbous'}`;
+let shown = null;                                       // index being shown (walk with arrows)
+function state() {
+  const d = now(), span = koSpan(d), k = shown ?? span.k;
+  if (shown != null && shown !== span.k) {              // walking: jump to the middle of kō `shown`
+    const mid = crossing(315 + 5 * k + 2.5, d);
+    return { d: mid, k, span: koSpan(mid), walking: true };
+  }
+  return { d, k, span, walking: offsetMs !== 0 };      // previewing another moment: no live weather
+}
+function render() {
+  const st = state(), [kanji, kana, en, cname, croma, hex] = KO[st.k], base = hex2rgb(hex), s = sky(st.d);
+  if (document.body.classList.contains('eink')) { renderEink(st, s); return; }
+  document.getElementById('num').textContent = `候 ${st.k + 1} / 72 · ${SEKKI[Math.floor(st.k / 3)]} ${PART[st.k % 3]}`;
+  document.getElementById('range').textContent = fmtRange(st.span) + (st.walking ? ' · preview' : '');
+  document.getElementById('kanji').textContent = kanji;
+  document.getElementById('kana').textContent = kana;
+  document.getElementById('sekki').textContent = SEKKI[Math.floor(st.k / 3)] + '　' + PART[st.k % 3];
+  document.getElementById('en').textContent = en;
+  document.getElementById('colourname').textContent = `${cname} · ${croma}`;
+  document.getElementById('sky').textContent = `sun ${s.sun.alt >= 0 ? Math.round(s.sun.alt) + '° up' : 'below the horizon'} · ${moonWord(s.frac, s.waxing)} ${Math.round(s.frac * 100)}%`;
+  document.getElementById('place').textContent = PLACE;
+  document.getElementById('weather').textContent = st.walking ? '—' : (weather ?? '…');
+  document.title = `${kanji} — Kō`;
+  // field
+  const r = fcv.getBoundingClientRect(), DPR = Math.min(2, devicePixelRatio || 1);
+  if (fcv.width !== Math.round(r.width * DPR)) { fcv.width = Math.round(r.width * DPR); fcv.height = Math.round(r.height * DPR); grain = makeGrain(fcv.width, fcv.height); }
+  fx.setTransform(1, 0, 0, 1, 0, 0);
+  drawField(fx, fcv.width, fcv.height, base, s);
+  if (grain) fx.drawImage(grain, 0, 0);
+  // strip of all 72
+  const strip = document.getElementById('strip');
+  if (!strip.children.length) KO.forEach((c, i) => { const el = document.createElement('i'); el.style.background = c[5]; el.title = `${i + 1} ${c[0]} · ${c[3]}`; strip.appendChild(el); });
+  [...strip.children].forEach((el, i) => el.classList.toggle('now', i === st.k));
+}
+
+// ---- e-ink: 800 × 480, 1-bit. Colour becomes an Atkinson dither of its lightness ----
+function renderEink(st, s) {
+  const c = document.getElementById('eink'), x = c.getContext('2d'), [kanji, kana, en, cname, croma, hex] = KO[st.k];
+  const scale = Math.max(1, Math.floor(Math.min((innerWidth - 40) / 800, (innerHeight - 40) / 480)));
+  c.style.width = 800 * scale + 'px'; c.style.height = 480 * scale + 'px';
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 800, 480);
+  // field, dithered
+  const F = 440, fc = document.createElement('canvas'); fc.width = fc.height = F;
+  const fctx = fc.getContext('2d'); drawField(fctx, F, F, hex2rgb(hex), s, { eink: true, pass: 'fill' });
+  const img = fctx.getImageData(0, 0, F, F), d = img.data;          // Atkinson dither: calm, keeps the paper white
+  const L0 = new Float32Array(F * F);
+  for (let i = 0; i < F * F; i++) L0[i] = 28 + 0.74 * (0.2126 * d[i * 4] + 0.7152 * d[i * 4 + 1] + 0.0722 * d[i * 4 + 2]);  // pale colours keep a texture, dark ones a glimmer
+  const spread = [[1, 0], [2, 0], [-1, 1], [0, 1], [1, 1], [0, 2]];
+  for (let y = 0; y < F; y++) for (let xx = 0; xx < F; xx++) {
+    const i = y * F + xx, v = L0[i] < 128 ? 0 : 255, err = (L0[i] - v) / 8;
+    d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; d[i * 4 + 3] = 255;
+    for (const [dx, dy] of spread) { const X2 = xx + dx, Y2 = y + dy; if (X2 >= 0 && X2 < F && Y2 < F) L0[Y2 * F + X2] += err; }
+  }
+  fctx.putImageData(img, 0, 0); drawField(fctx, F, F, hex2rgb(hex), s, { eink: true, pass: 'marks' }); x.drawImage(fc, 20, 20);
+  x.strokeStyle = '#000'; x.lineWidth = 1; x.strokeRect(20.5, 20.5, F - 1, F - 1);
+  // text column
+  const L = 490, R = 780;
+  x.fillStyle = '#000'; x.fillRect(L, 20, R - L, 2);
+  x.font = '700 12px "Helvetica Neue",Helvetica,Arial,sans-serif'; x.textBaseline = 'top';
+  x.fillText(`KŌ ${st.k + 1} / 72`, L, 30);
+  const range = fmtRange(st.span).toUpperCase();
+  x.textAlign = 'right'; x.fillText(range, R, 30); x.textAlign = 'left';
+  const vert = (str, cx, y, size, font, gap, weight = 400) => { x.font = `${weight} ${size}px ${font}`; x.textAlign = 'center'; [...str].forEach((ch, i) => x.fillText(ch, cx, y + i * (size + gap))); x.textAlign = 'left'; };
+  const MINCHO = '"Noto Serif CJK JP","IPAexMincho",serif';
+  const kSize = kanji.length > 4 ? 52 : 60;
+  vert(kanji, R - kSize / 2, 62, kSize, MINCHO, 8);
+  const kanaSize = kana.length > 12 ? 15 : 17;
+  vert(kana, R - kSize - 22, 66, kanaSize, MINCHO, 1, 600);
+  vert(SEKKI[Math.floor(st.k / 3)] + PART[st.k % 3], L + 8, 66, 16, MINCHO, 6, 600);
+  x.font = '400 23px "Helvetica Neue",Helvetica,Arial,sans-serif';
+  const words = en.split(' '); let line = '', y = 362; const lines = [];
+  for (const w of words) { if (x.measureText(line + w).width > R - L) { lines.push(line.trim()); line = ''; } line += w + ' '; }
+  lines.push(line.trim()); if (lines.length > 2) y -= 26 * (lines.length - 2);
+  lines.forEach((l, i) => x.fillText(l, L, y + i * 26));
+  x.fillRect(L, 418, R - L, 1);
+  x.font = '700 12px "Helvetica Neue",Helvetica,Arial,sans-serif';
+  x.fillText(`${cname} ${croma}`.toUpperCase(), L, 425);
+  x.fillText(`${moonWord(s.frac, s.waxing)} ${Math.round(s.frac * 100)}%`.toUpperCase(), L, 441);
+  x.fillText(`${PLACE} · ${st.walking ? '—' : (weather ?? '…')}`.toUpperCase(), L, 457);
+  // 1-bit: threshold everything (text antialiasing included)
+  const all = x.getImageData(0, 0, 800, 480), a = all.data;
+  for (let i = 0; i < a.length; i += 4) { const v = (a[i] + a[i + 1] + a[i + 2]) / 3 < 170 ? 0 : 255; a[i] = a[i + 1] = a[i + 2] = v; a[i + 3] = 255; }
+  x.putImageData(all, 0, 0);
+}
+function savePNG() {
+  const a = document.createElement('a'); a.href = document.getElementById('eink').toDataURL('image/png');
+  a.download = `ko-${KO[state().k][3]}-${now().toISOString().slice(0, 10)}.png`; a.click();
+}
+
+// ---- input and clock --------------------------------------------------------
+addEventListener('keydown', e => {
+  document.getElementById('hint').style.opacity = 0;
+  const cur = state().k;
+  if (e.key === 'ArrowRight') { shown = (cur + 1) % 72; render(); }
+  else if (e.key === 'ArrowLeft') { shown = (cur + 71) % 72; render(); }
+  else if (e.key === 't') { shown = null; offsetMs = 0; render(); }
+  else if (e.key === 'e') { document.body.classList.toggle('eink'); render(); }
+  else if (e.key === 's' && document.body.classList.contains('eink')) savePNG();
+});
+addEventListener('resize', render);
+if (Q.has('eink')) document.body.classList.add('eink');
+document.fonts.ready.then(render);
+if (Q.has('wall')) document.getElementById('hint').style.display = 'none';
+if (Q.has('field')) document.body.classList.add('fieldonly');
+if (Q.has('mono')) for (const [k, v] of [['--paper', '#fff'], ['--ink', '#000'], ['--soft', '#000']]) document.documentElement.style.setProperty(k, v);   // e-ink wallpaper: text in pure black on white, dithered afterwards
+if (Q.has('wx')) {                                      // the wallpaper renderer fetches the weather itself and passes it in
+  const [t, code, ws, wd] = Q.get('wx').split(',').map(Number);
+  weather = fmtWeather({ temperature_2m: t, weather_code: code, wind_speed_10m: ws, wind_direction_10m: wd });
+}
+render(); if (!Q.has('wx')) loadWeather();
+setInterval(render, 60 * 1000);                          // the sun and moon move; the kō changes every ~5 days
+setInterval(loadWeather, 30 * 60 * 1000);
+setTimeout(() => document.getElementById('hint').style.opacity = 0, 12000);
+</script>
+</body>
+</html>

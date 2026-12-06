@@ -1,0 +1,7 @@
+{
+  "uuid": "ko-skin@art.local",
+  "name": "Kō skin",
+  "description": "The 72 microseasons as the colours of the top bar, menus and dock, with an e-ink switch. Colours come from art/skin/gnome/ko_gnome.py.",
+  "shell-version": ["42"],
+  "version": 1
+}
